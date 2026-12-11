@@ -16,7 +16,10 @@ configure_cron() {
   #doesnt work smoothly inside docker!
   sudo service cron start
   sudo chmod 600 /etc/logrotate.d/fenced_logrotate.conf
-  (echo "*/5 * * * * /usr/sbin/logrotate /etc/logrotate.d/fenced_logrotate.conf") | sudo crontab -
+  MARK="/etc/logrotate.d/fenced_logrotate.conf"
+  if ! sudo crontab -l 2>/dev/null | grep -qF "$MARK"; then
+    { sudo crontab -l 2>/dev/null; echo "*/5 * * * * /usr/sbin/logrotate $MARK"; } | sudo crontab -
+  fi
 }
 
 launch_deepfenced() {
