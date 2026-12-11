@@ -68,7 +68,10 @@ configure_cron() {
     mv $DF_INSTALL_DIR/etc/logrotate.d/fenced_logrotate_new.conf $DF_INSTALL_DIR/etc/logrotate.d/fenced_logrotate.conf
 
     logrotate_path=$(which logrotate)
-    (echo "*/5 * * * * $logrotate_path $DF_INSTALL_DIR/etc/logrotate.d/fenced_logrotate.conf") | crontab -
+    MARK="$DF_INSTALL_DIR/etc/logrotate.d/fenced_logrotate.conf"
+    if ! crontab -l 2>/dev/null | grep -qF "$MARK"; then
+        { crontab -l 2>/dev/null; echo "*/5 * * * * $logrotate_path $MARK"; } | crontab -
+    fi
 }
 
 launch_deepfenced() {
