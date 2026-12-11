@@ -235,7 +235,7 @@ func (e *emailSenderSMTP) Send(recipients []string, subject string, text string,
 
 	err = smtp.SendMail(
 		e.emailConfig.SMTP+":"+e.emailConfig.Port,
-		smtp.PlainAuth("", e.emailConfig.EmailID, e.emailConfig.Password, e.emailConfig.SMTP),
+		newSMTPAuth(e.emailConfig.EmailID, e.emailConfig.Password, e.emailConfig.SMTP),
 		e.emailConfig.EmailID,
 		recipients,
 		e.getEmailBody(e.emailConfig.EmailID, recipients, subject, text, html, attachments),
@@ -246,6 +246,71 @@ func (e *emailSenderSMTP) Send(recipients []string, subject string, text string,
 		err = e.SendCustom(recipients, subject, text, html, attachments)
 	}
 	return err
+}
+
+// smtpAuth uses PLAIN auth, or LOGIN auth when the server only offers
+// LOGIN (e.g. Microsoft 365).
+type smtpAuth struct {
+	username string
+	password string
+	host     string
+	plain    smtp.Auth
+	login    bool
+}
+
+func newSMTPAuth(username, password, host string) smtp.Auth {
+	return &smtpAuth{
+		username: username,
+		password: password,
+		host:     host,
+		plain:    smtp.PlainAuth("", username, password, host),
+	}
+}
+
+func (a *smtpAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	a.login = false
+	supportsLogin := false
+	for _, mechanism := range server.Auth {
+		switch strings.ToUpper(mechanism) {
+		case "PLAIN":
+			return a.plain.Start(server)
+		case "LOGIN":
+			supportsLogin = true
+		}
+	}
+	if !supportsLogin {
+		return a.plain.Start(server)
+	}
+	if !server.TLS && !isLocalhost(server.Name) {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	if server.Name != a.host {
+		return "", nil, errors.New("wrong host name")
+	}
+	a.login = true
+	return "LOGIN", nil, nil
+}
+
+func (a *smtpAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !a.login {
+		return a.plain.Next(fromServer, more)
+	}
+	if !more {
+		return nil, nil
+	}
+	prompt := strings.ToLower(string(fromServer))
+	switch {
+	case strings.HasPrefix(prompt, "user"):
+		return []byte(a.username), nil
+	case strings.HasPrefix(prompt, "pass"):
+		return []byte(a.password), nil
+	default:
+		return nil, fmt.Errorf("unexpected server challenge: %s", fromServer)
+	}
+}
+
+func isLocalhost(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
 }
 
 type emailSenderSendGrid struct {
@@ -316,7 +381,7 @@ func (e *emailSenderSMTP) SendCustom(recipients []string, subject string, text s
 	servername := e.emailConfig.SMTP + ":" + e.emailConfig.Port
 	host := e.emailConfig.SMTP
 
-	auth := smtp.PlainAuth("", e.emailConfig.EmailID, e.emailConfig.Password, e.emailConfig.SMTP)
+	auth := newSMTPAuth(e.emailConfig.EmailID, e.emailConfig.Password, e.emailConfig.SMTP)
 
 	// TLS config
 	tlsconfig := &tls.Config{
